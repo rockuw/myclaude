@@ -261,10 +261,12 @@ function groupOf(ms) {
   return '更早';
 }
 function statusDot(status) { return el('span', 'dot dot-' + (status || 'exited')); }
+// Same three icons as the tab title, so list and tab speak one language.
+function statusTag(status) { return status === 'running' ? '⏳' : status === 'waiting_permission' ? '🔔' : '🟢'; }
 function activeCard(s) {
   const card = el('div', 'session-card');
   const top = el('div', 'sc-top');
-  top.appendChild(statusDot(s.status));
+  top.appendChild(el('span', 'sc-icon sc-icon-' + (s.status || 'idle'), statusTag(s.status)));
   top.appendChild(el('div', 'sc-title', esc(s.title || shortPath(s.cwd) + ' · 新会话')));
   card.appendChild(top);
   const meta = el('div', 'sc-meta');
@@ -439,7 +441,7 @@ function updateTabTitle() {
   if (!current) { document.title = baseTitle; return; }
   const info = current.info || {};
   const st = current.readOnly ? 'idle' : (info.status || 'idle');
-  const tag = st === 'running' ? '⏳' : st === 'waiting_permission' ? '🔔' : '💤';
+  const tag = statusTag(st);
   const t = info.title || (current.meta && current.meta.title) || '';
   document.title = tag + ' · ' + baseTitle + (t ? ' · ' + t : '');
 }
