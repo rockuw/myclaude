@@ -38,6 +38,14 @@ app.get('/api/sessions', (req, res) => {
 });
 
 app.get('/api/sessions/:id/messages', (req, res) => {
+  const live = manager.sessions.get(req.params.id);
+  // A live codex buffer is the source of truth for its session: rollout history
+  // uses persistent msg ids while live events use per-turn namespaced item ids,
+  // so rendering both would duplicate every row. (claude uuids match across
+  // history and live, so its dedup-by-uuid replay still works.)
+  if (live && live.engine === 'codex' && live.events.length) {
+    return res.json({ id: live.id, engine: 'codex', title: live.title || '', cwd: live.cwd, model: live.model || '', permMode: live.permissionMode, events: [] });
+  }
   const data = history.getMessages(req.params.id);
   if (data) return res.json(data);
   const meta = manager.meta[req.params.id];

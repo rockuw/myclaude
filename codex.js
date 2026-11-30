@@ -150,27 +150,32 @@ function translate(mgr, s, j) {
       break;
     case 'item.started': {
       const it = j.item || {};
+      // exec --json numbers items per turn (item_0, item_1, ...), so raw ids
+      // collide across turns and the frontend's uuid dedup drops later turns.
+      // Namespace every item-derived id with the turn sequence.
+      const id = (s.turnSeq || 1) + '_' + it.id;
       if (it.type === 'command_execution') {
-        emitMsg('assistant', 'cx' + it.id, { messageId: it.id, content: [{ type: 'tool_use', id: it.id, name: 'Bash', input: { command: it.command } }] });
+        emitMsg('assistant', 'cx' + id, { messageId: id, content: [{ type: 'tool_use', id, name: 'Bash', input: { command: it.command } }] });
       } else if (it.type === 'file_change') {
-        emitMsg('assistant', 'cx' + it.id, { messageId: it.id, content: [{ type: 'tool_use', id: it.id, name: 'Edit', input: { file_path: (it.changes || []).map(c => c.path || c.file_path || '').join(', ') } }] });
+        emitMsg('assistant', 'cx' + id, { messageId: id, content: [{ type: 'tool_use', id, name: 'Edit', input: { file_path: (it.changes || []).map(c => c.path || c.file_path || '').join(', ') } }] });
       } else if (it.type === 'mcp_tool_call') {
-        emitMsg('assistant', 'cx' + it.id, { messageId: it.id, content: [{ type: 'tool_use', id: it.id, name: it.tool || 'mcp', input: it.arguments || {} }] });
+        emitMsg('assistant', 'cx' + id, { messageId: id, content: [{ type: 'tool_use', id, name: it.tool || 'mcp', input: it.arguments || {} }] });
       }
       break;
     }
     case 'item.completed': {
       const it = j.item || {};
+      const id = (s.turnSeq || 1) + '_' + it.id;
       if (it.type === 'agent_message') {
-        emitMsg('assistant', 'cx' + it.id, { messageId: it.id, content: [{ type: 'text', text: it.text || '' }] });
+        emitMsg('assistant', 'cx' + id, { messageId: id, content: [{ type: 'text', text: it.text || '' }] });
       } else if (it.type === 'reasoning') {
-        emitMsg('assistant', 'cx' + it.id, { messageId: it.id, content: [{ type: 'thinking', thinking: it.text || '' }] });
+        emitMsg('assistant', 'cx' + id, { messageId: id, content: [{ type: 'thinking', thinking: it.text || '' }] });
       } else if (it.type === 'command_execution') {
-        emitMsg('user', 'cxr' + it.id, { content: [{ type: 'tool_result', tool_use_id: it.id, content: it.aggregated_output || '', is_error: it.exit_code != null && it.exit_code !== 0 }] });
+        emitMsg('user', 'cxr' + id, { content: [{ type: 'tool_result', tool_use_id: id, content: it.aggregated_output || '', is_error: it.exit_code != null && it.exit_code !== 0 }] });
       } else if (it.type === 'file_change') {
-        emitMsg('user', 'cxr' + it.id, { content: [{ type: 'tool_result', tool_use_id: it.id, content: JSON.stringify(it.changes || {}, null, 2), is_error: false }] });
+        emitMsg('user', 'cxr' + id, { content: [{ type: 'tool_result', tool_use_id: id, content: JSON.stringify(it.changes || {}, null, 2), is_error: false }] });
       } else if (it.type === 'mcp_tool_call') {
-        emitMsg('user', 'cxr' + it.id, { content: [{ type: 'tool_result', tool_use_id: it.id, content: it.output || '', is_error: it.status === 'failed' }] });
+        emitMsg('user', 'cxr' + id, { content: [{ type: 'tool_result', tool_use_id: id, content: it.output || '', is_error: it.status === 'failed' }] });
       } else if (it.type === 'error') {
         if (!/Model metadata/.test(it.message || '')) mgr.emit(s, { k: 'error', message: it.message || 'codex item error' });
       }
