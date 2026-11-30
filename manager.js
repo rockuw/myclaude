@@ -101,6 +101,7 @@ class Manager {
     return {
       id: s.id, cwd: s.cwd, settings: s.settingsFile, mode: s.permissionMode,
       status: s.status, model: s.model, title: s.title, createdAt: s.createdAt,
+      updatedAt: s.updatedAt || s.createdAt,
       engine: s.engine || 'claude',
       codexThreadId: s.codexThreadId || null,
       resumed: s.resumed, pendingPermissions: [...s.pending.values()].map(p => ({ requestId: p.requestId, toolName: p.toolName })),
@@ -110,7 +111,8 @@ class Manager {
   activeInfos() {
     return [...this.sessions.values()]
       .filter(s => s.status !== 'exited' && s.status !== 'error')
-      .map(s => this.info(s));
+      .map(s => this.info(s))
+      .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
   }
 
   notifySessions() {
@@ -131,7 +133,7 @@ class Manager {
     const s = {
       id, engine: 'codex', proc: null, cwd, settingsFile: profile.file,
       permissionMode: mode || 'acceptEdits', status: 'idle', model: profile.model || '',
-      title: title || '', resumed, createdAt: Date.now(), events: [],
+      title: title || '', resumed, createdAt: Date.now(), updatedAt: Date.now(), events: [],
       subscribers: new Set(), pending: new Map(), stderrTail: '',
       codexThreadId: threadId || (this.meta[id] && this.meta[id].codexThreadId) || null,
     };
@@ -226,7 +228,7 @@ class Manager {
       // CLIs in -p stream-json mode defer init until the first stdin message;
       // they accept input right away, so never show a blocking "starting" state
       status: 'idle', model: '', title: title || '', resumed,
-      createdAt: Date.now(), events: [], subscribers: new Set(),
+      createdAt: Date.now(), updatedAt: Date.now(), events: [], subscribers: new Set(),
       pending: new Map(), stderrTail: '', gotResult: false,
     };
     this.sessions.set(id, s);
@@ -310,6 +312,7 @@ class Manager {
       case 'result':
         s.status = 'idle';
         s.gotResult = true;
+        s.updatedAt = Date.now();
         this.emit(s, {
           k: 'result', subtype: j.subtype, isError: j.is_error, durationMs: j.duration_ms,
           costUsd: j.total_cost_usd, turns: j.num_turns, usage: j.usage, text: j.result,
@@ -378,6 +381,7 @@ class Manager {
       s.title = text.replace(/\s+/g, ' ').trim().slice(0, 60);
       if (this.meta[s.id]) { this.meta[s.id].title = s.title; this._saveMeta(); }
     }
+    s.updatedAt = Date.now();
     if (s.engine === 'codex') {
       if (s.proc) throw new Error('codex 当前回合未完成，请稍候');
       const proc = codex.spawnTurn(s, text);

@@ -184,6 +184,7 @@ function translate(mgr, s, j) {
     case 'turn.completed': {
       s.gotTurnResult = true;
       s.status = 'idle';
+      s.updatedAt = Date.now();
       const u = j.usage || {};
       mgr.emit(s, {
         k: 'result', uuid: 'cxres_' + (s.turnSeq || 1), afterUuid: s.lastMsgUuid,
