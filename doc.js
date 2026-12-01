@@ -69,6 +69,7 @@ function page(title, body) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='1' y='1' width='14' height='14' rx='2' fill='%2327ccf3' stroke='%23141111' stroke-width='2'/><rect x='4' y='5' width='8' height='1.6' fill='%23141111'/><rect x='4' y='8' width='8' height='1.6' fill='%23141111'/><rect x='4' y='11' width='5' height='1.6' fill='%23141111'/></svg>">
 <link rel="stylesheet" href="/doc.css">
 <link rel="stylesheet" href="/vendor/hljs.css">
 </head>
@@ -130,6 +131,7 @@ router.get('/:name', (req, res, next) => {
   <article id="content" class="md">加载中…</article>
 </div>
 <script src="/vendor/marked.min.js"></script>
+<script src="/md-config.js"></script>
 <script src="/vendor/purify.min.js"></script>
 <script src="/vendor/highlight.min.js"></script>
 <script>
@@ -140,7 +142,6 @@ router.get('/:name', (req, res, next) => {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.text();
   }).then(function (text) {
-    marked.setOptions({ gfm: true, breaks: true });
     box.innerHTML = DOMPurify.sanitize(marked.parse(text), { ADD_ATTR: ['target'] });
     box.querySelectorAll('pre > code').forEach(function (c) { try { hljs.highlightElement(c); } catch (e) {} });
     box.querySelectorAll('a').forEach(function (a) { a.target = '_blank'; a.rel = 'noopener noreferrer'; });

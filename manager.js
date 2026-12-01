@@ -229,7 +229,7 @@ class Manager {
       // they accept input right away, so never show a blocking "starting" state
       status: 'idle', model: '', title: title || '', resumed,
       createdAt: Date.now(), updatedAt: Date.now(), events: [], subscribers: new Set(),
-      pending: new Map(), stderrTail: '', gotResult: false,
+      pending: new Map(), stderrTail: '', gotResult: false, bgTasks: new Set(),
     };
     this.sessions.set(id, s);
     // SDK-style handshake up front: the control channel must be ready before any turn
@@ -289,6 +289,13 @@ class Manager {
         } else if (j.subtype === 'status') {
           if (j.status === 'requesting') s.status = 'running';
           this.emit(s, { k: 'status', status: j.status }, { store: false });
+        } else if (j.subtype === 'task_started') {
+          // background subagents outlive the turn that spawned them; track them
+          // so a mid-work result doesn't flip the session to idle
+          if (j.is_backgrounded && j.task_id && s.bgTasks) s.bgTasks.add(j.task_id);
+        } else if (j.subtype === 'task_updated' || j.subtype === 'task_notification') {
+          const st = j.subtype === 'task_notification' ? j.status : (j.patch || {}).status;
+          if (st && !['running', 'pending', 'in_progress'].includes(st) && j.task_id && s.bgTasks) s.bgTasks.delete(j.task_id);
         } else if (j.subtype === 'compact_boundary') {
           this.emit(s, { k: 'system', subtype: 'compact_boundary' });
         }
@@ -298,9 +305,13 @@ class Manager {
         break;
       case 'assistant':
         if (j.message) {
+          const was = s.status;
           s.status = 'running';
           s.lastMsgUuid = j.uuid;
           this.emit(s, { k: 'assistant', uuid: j.uuid, messageId: j.message.id, content: j.message.content || [], model: j.message.model, ts: new Date().toISOString() });
+          // notification turns (background task completed) start without a user
+          // send — broadcast the idle->running flip so tab badges stay truthful
+          if (was !== 'running') this.notifySessions();
         }
         break;
       case 'user':
@@ -309,18 +320,20 @@ class Manager {
           this.emit(s, { k: 'user', uuid: j.uuid, content: j.message.content, ts: new Date().toISOString() });
         }
         break;
-      case 'result':
-        s.status = 'idle';
+      case 'result': {
+        const bgPending = !!(s.bgTasks && s.bgTasks.size);
+        s.status = bgPending ? 'running' : 'idle';
         s.gotResult = true;
         s.updatedAt = Date.now();
         this.emit(s, {
           k: 'result', subtype: j.subtype, isError: j.is_error, durationMs: j.duration_ms,
           costUsd: j.total_cost_usd, turns: j.num_turns, usage: j.usage, text: j.result,
           // anchor so replays insert the stats row after its turn, not at the end
-          afterUuid: s.lastMsgUuid,
+          afterUuid: s.lastMsgUuid, backgroundPending: bgPending || undefined,
         });
         this.notifySessions();
         break;
+      }
       case 'control_request':
         this._handleControlRequest(s, j);
         break;

@@ -71,7 +71,7 @@ function copyText(text, btn) {
 }
 
 // ---------------- markdown ----------------
-marked.setOptions({ gfm: true, breaks: true });
+// marked options + strikethrough fix live in /md-config.js (shared with /doc)
 // Lazy markdown: history text blocks render only near the viewport, so opening
 // a long session paints the visible tail instantly instead of highlighting
 // hundreds of code blocks up front. Live streaming blocks render synchronously.
@@ -903,8 +903,9 @@ function renderResult(ev) {
   if (ev.usage && ev.usage.output_tokens != null) parts.push('↑' + (ev.usage.input_tokens || 0) + ' ↓' + ev.usage.output_tokens + ' tokens');
   row.textContent = parts.join('  ·  ');
   if (ev.isError && ev.text) row.textContent += '  ·  ' + String(ev.text).slice(0, 200);
+  if (ev.backgroundPending) row.textContent += '  ·  后台任务运行中';
   insertAnchored(row, ev.afterUuid);
-  if (current && current.info && !current.readOnly) { current.info.status = 'idle'; updateChatHeader(); }
+  if (current && current.info && !current.readOnly) { current.info.status = ev.backgroundPending ? 'running' : 'idle'; updateChatHeader(); }
 }
 function renderPermission(ev) {
   removeTyping();
