@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { normChanges } = require('./codex');
 
 const PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects');
 const CODEX_HOME = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
@@ -201,8 +202,8 @@ function getCodexMessages(id, file) {
           push({ k: 'user', uuid: 'cxr' + it.id, content: [{ type: 'tool_result', tool_use_id: it.id, content: it.aggregated_output || '', is_error: exitCode != null && exitCode !== 0 }], ts: d.timestamp });
           break;
         case 'filechange':
-          push({ k: 'assistant', uuid: 'cx' + it.id, messageId: it.id, content: [{ type: 'tool_use', id: it.id, name: 'Edit', input: { file_path: (it.changes || []).map(c => c.path || c.file_path || '').join(', ') } }], ts: d.timestamp });
-          push({ k: 'user', uuid: 'cxr' + it.id, content: [{ type: 'tool_result', tool_use_id: it.id, content: JSON.stringify(it.changes || {}, null, 2), is_error: false }], ts: d.timestamp });
+          push({ k: 'assistant', uuid: 'cx' + it.id, messageId: it.id, content: [{ type: 'tool_use', id: it.id, name: 'Edit', input: { file_path: normChanges(it.changes).map(c => c.path || c.file_path || '').join(', ') } }], ts: d.timestamp });
+          push({ k: 'user', uuid: 'cxr' + it.id, content: [{ type: 'tool_result', tool_use_id: it.id, content: JSON.stringify(normChanges(it.changes), null, 2), is_error: false }], ts: d.timestamp });
           break;
         case 'mcptoolcall':
           push({ k: 'assistant', uuid: 'cx' + it.id, messageId: it.id, content: [{ type: 'tool_use', id: it.id, name: it.tool || it.name || 'mcp', input: it.arguments || it.input || {} }], ts: d.timestamp });

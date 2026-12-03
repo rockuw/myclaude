@@ -10,6 +10,15 @@ const CODEX_HOME = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 const SETTINGS_DIR = path.join(os.homedir(), '.claude');
 const ENV_MAP_FILE = path.join(__dirname, 'data', 'codex-env.json');
 
+// codex >= 0.172 FileChange.changes is a {path: {type, content}} map; older
+// builds used an array of {path, ...}. Normalize to a compact array (drop
+// full file contents — they would bloat every tool-result row).
+function normChanges(changes) {
+  if (Array.isArray(changes)) return changes;
+  if (changes && typeof changes === 'object') return Object.entries(changes).map(([path, v]) => ({ path, type: (v && v.type) || '' }));
+  return [];
+}
+
 function parseTomlLite(text) {
   const out = { tables: {} };
   let cur = out;
@@ -157,7 +166,7 @@ function translate(mgr, s, j) {
       if (it.type === 'command_execution') {
         emitMsg('assistant', 'cx' + id, { messageId: id, content: [{ type: 'tool_use', id, name: 'Bash', input: { command: it.command } }] });
       } else if (it.type === 'file_change') {
-        emitMsg('assistant', 'cx' + id, { messageId: id, content: [{ type: 'tool_use', id, name: 'Edit', input: { file_path: (it.changes || []).map(c => c.path || c.file_path || '').join(', ') } }] });
+        emitMsg('assistant', 'cx' + id, { messageId: id, content: [{ type: 'tool_use', id, name: 'Edit', input: { file_path: normChanges(it.changes).map(c => c.path || c.file_path || '').join(', ') } }] });
       } else if (it.type === 'mcp_tool_call') {
         emitMsg('assistant', 'cx' + id, { messageId: id, content: [{ type: 'tool_use', id, name: it.tool || 'mcp', input: it.arguments || {} }] });
       }
@@ -173,7 +182,7 @@ function translate(mgr, s, j) {
       } else if (it.type === 'command_execution') {
         emitMsg('user', 'cxr' + id, { content: [{ type: 'tool_result', tool_use_id: id, content: it.aggregated_output || '', is_error: it.exit_code != null && it.exit_code !== 0 }] });
       } else if (it.type === 'file_change') {
-        emitMsg('user', 'cxr' + id, { content: [{ type: 'tool_result', tool_use_id: id, content: JSON.stringify(it.changes || {}, null, 2), is_error: false }] });
+        emitMsg('user', 'cxr' + id, { content: [{ type: 'tool_result', tool_use_id: id, content: JSON.stringify(normChanges(it.changes), null, 2), is_error: false }] });
       } else if (it.type === 'mcp_tool_call') {
         emitMsg('user', 'cxr' + id, { content: [{ type: 'tool_result', tool_use_id: id, content: it.output || '', is_error: it.status === 'failed' }] });
       } else if (it.type === 'error') {
@@ -202,4 +211,4 @@ function translate(mgr, s, j) {
   }
 }
 
-module.exports = { listProfiles, envForProfile, modeArgs, spawnTurn, translate, CODEX_HOME };
+module.exports = { listProfiles, envForProfile, modeArgs, spawnTurn, translate, normChanges, CODEX_HOME };
