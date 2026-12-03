@@ -186,9 +186,7 @@ function handleWS(m) {
       current.info = m.session;
       if (!current.spawnMode) current.spawnMode = m.session.mode;
       updateChatHeader();
-      hideLoading();
-      for (const ev of m.events) renderEvent(ev);
-      afterRender();
+      replayAttached(m.events);
       break;
     case 'detached':
       if (current && current.id === m.id) switchToReadOnly(m.id);
@@ -368,8 +366,9 @@ async function loadHistoryThenAttach(id) {
     const data = await r.json();
     current.meta = data;
     if (data.title && current.info && !current.info.title) current.info.title = data.title;
-    hideLoading();
-    for (const ev of data.events) renderEvent(ev);
+    // keep the spinner up: for live codex sessions history is empty and all
+    // content arrives via the attach replay — hiding here left a blank chat
+    renderInitialEvents(data.events);
   } catch (e) {
     hideLoading();
     appendBanner('error', '⚠ 历史加载失败（' + e.message + '），实时流仍会连接；可返回列表重试。');
@@ -386,6 +385,7 @@ function resetChat() {
     blockNodes: new Map(), dirty: new Set(), raf: 0,
     nearBottom: true, typing: null, titleSet: false, pendingUsers: [],
     tasks: new Map(), taskSeq: 0, tasksOpen: true, tasksDismissed: false, rowByUuid: new Map(),
+    pendingOlder: [], resultRows: [], justReset: true,
   };
   renderTaskPanel();
   $('#jump-bottom').classList.remove('show');
@@ -524,6 +524,49 @@ function setChatTitleFromText(text) {
   if (current && !current.meta) current.meta = { title: t };
   $('#chat-title').textContent = (current && current.info && current.info.title) || t;
   updateTabTitle();
+}
+
+// Open renders only the recent tail; older events load in chunks on scroll-up,
+// so opening a long session is instant instead of a multi-second full render.
+const TAIL_EVENTS = 120, OLDER_CHUNK = 80;
+function renderInitialEvents(events) {
+  const fresh = events.filter(e =>
+    (e.seq == null || !S.seenSeq.has(e.seq)) && !(e.uuid && S.uuids.has(e.uuid)));
+  if (!fresh.length) return;
+  const older = fresh.length > TAIL_EVENTS ? fresh.slice(0, -TAIL_EVENTS) : [];
+  S.pendingOlder = (S.pendingOlder || []).concat(older);
+  const tail = older.length ? fresh.slice(-TAIL_EVENTS) : fresh;
+  for (const ev of tail) renderEvent(ev);
+}
+function prependOlder() {
+  if (!S || !S.pendingOlder || !S.pendingOlder.length) return;
+  const chunk = S.pendingOlder.splice(-OLDER_CHUNK);
+  const box = $('#messages');
+  const container = $('#msg-container');
+  const prevH = box.scrollHeight, prevTop = box.scrollTop;
+  // render into a detached holder (temporarily holding the id) so rows don't
+  // flash at the bottom, then move them to the top and preserve the viewport
+  const holder = document.createElement('div');
+  container.removeAttribute('id');
+  holder.id = 'msg-container';
+  for (const ev of chunk) renderEvent(ev);
+  holder.removeAttribute('id');
+  container.id = 'msg-container';
+  const first = container.firstChild;
+  while (holder.firstChild) container.insertBefore(holder.firstChild, first);
+  // result rows whose turn anchor was still unrendered landed at the end; fix
+  for (const rr of S.resultRows) {
+    const anchor = rr.afterUuid && S.rowByUuid.get(rr.afterUuid);
+    if (anchor && rr.row.previousSibling !== anchor) container.insertBefore(rr.row, anchor.nextSibling);
+  }
+  box.scrollTop = prevTop + (box.scrollHeight - prevH);
+}
+function replayAttached(events) {
+  if (!S) return;
+  renderInitialEvents(events);
+  hideLoading();
+  afterRender(S.justReset); // force bottom on first open; reconnects respect position
+  S.justReset = false;
 }
 
 function renderEvent(ev) {
@@ -905,6 +948,7 @@ function renderResult(ev) {
   if (ev.isError && ev.text) row.textContent += '  ·  ' + String(ev.text).slice(0, 200);
   if (ev.backgroundPending) row.textContent += '  ·  后台任务运行中';
   insertAnchored(row, ev.afterUuid);
+  if (ev.afterUuid) S.resultRows.push({ row, afterUuid: ev.afterUuid });
   if (current && current.info && !current.readOnly) { current.info.status = ev.backgroundPending ? 'running' : 'idle'; updateChatHeader(); }
 }
 function renderPermission(ev) {
@@ -1055,6 +1099,7 @@ $('#messages').addEventListener('scroll', () => {
   const box = $('#messages');
   S.nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
   $('#jump-bottom').classList.toggle('show', !S.nearBottom);
+  if (box.scrollTop < 300 && S.pendingOlder.length) prependOlder();
   scheduleUserNav();
 });
 $('#jump-bottom').onclick = () => { S.nearBottom = true; scrollBottom(true); $('#jump-bottom').classList.remove('show'); };
