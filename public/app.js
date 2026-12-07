@@ -24,6 +24,15 @@ function fmtClock(ts) {
   const d = new Date(ts);
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
+// message timestamps: HH:MM today, M/D HH:MM older (year prefixed when it differs)
+function fmtMsgTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts), now = new Date();
+  const clock = fmtClock(ts);
+  if (d.toDateString() === now.toDateString()) return clock;
+  const md = (d.getMonth() + 1) + '/' + d.getDate();
+  return (d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '/' : '') + md + ' ' + clock;
+}
 function fmtRel(ms) {
   const diff = Date.now() - ms;
   if (diff < 60e3) return '刚刚';
@@ -521,7 +530,7 @@ function msgRow(kind, ts, uuid) {
   const body = el('div', 'msg-body');
   const head = el('div', 'msg-head');
   head.appendChild(el('span', 'msg-name', kind === 'user' ? 'You' : 'Claude'));
-  head.appendChild(el('span', 'msg-time', esc(fmtClock(ts))));
+  head.appendChild(el('span', 'msg-time', esc(fmtMsgTime(ts))));
   body.appendChild(head);
   const content = el('div', 'msg-content');
   body.appendChild(content);
@@ -681,7 +690,24 @@ function renderUser(ev) {
   removeTyping();
   const { row, content: node } = msgRow('user', ev.ts, ev.uuid);
   node.textContent = content;
+  addUserEdit(row, content);
   setChatTitleFromText(content);
+}
+// put a user message back into the composer for edit-and-resend
+function addUserEdit(row, text) {
+  const head = row.querySelector('.msg-head');
+  if (!head) return;
+  const btn = el('button', 'msg-edit', '✎');
+  btn.type = 'button';
+  btn.title = '放入输入框，修改后重新发送';
+  btn.onclick = () => {
+    const input = $('#input');
+    input.value = text;
+    autoGrow();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+  head.appendChild(btn);
 }
 // insert a turn-anchored row (stats / permission) right after its message,
 // so history+replay overlap never stacks them at the container end
@@ -1066,6 +1092,7 @@ function doSend() {
   // optimistic user row: visible immediately, echo adopts it later
   const { row, content: node } = msgRow('user', new Date().toISOString());
   node.textContent = text;
+  addUserEdit(row, text);
   // codex exec never echoes user messages; claude does (replay-user-messages)
   if (!current.info || current.info.engine !== 'codex') S.pendingUsers.push({ text, node: row });
   setChatTitleFromText(text);

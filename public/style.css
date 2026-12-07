@@ -229,6 +229,12 @@ button.chip-mode:disabled { cursor: default; opacity: .8; }
 .msg-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; }
 .msg-name { font-weight: 700; font-size: 13.5px; }
 .msg-time { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); }
+.msg-edit {
+  border: none; background: none; color: var(--muted); cursor: pointer;
+  font-size: 12px; line-height: 1; padding: 2px 5px; margin-left: 2px;
+  border-radius: 4px; opacity: .5;
+}
+.msg-edit:hover { opacity: 1; background: var(--cream-dark); color: var(--ink); }
 .msg-content { font-size: 15px; overflow-wrap: break-word; }
 .msg-user .msg-content {
   background: var(--cream-dark); border: var(--border); border-radius: var(--radius);
