@@ -118,6 +118,7 @@ let settingsCache = null, dirsCache = null, codexCache = null;
 let sessionsData = { active: [], history: [] };
 let current = null;   // {id, info, readOnly, meta}
 let S = null;         // per-chat render state
+let serverBuild = null;
 
 const MODE_LABEL = { bypassPermissions: '跳过权限', acceptEdits: '接受编辑', manual: '每次询问', default: '每次询问', plan: '计划模式', auto: '自动', dontAsk: '不询问' };
 const STATUS_LABEL = { starting: '启动中', idle: '空闲', running: '运行中', waiting_permission: '等待授权', exited: '已退出', error: '错误' };
@@ -132,6 +133,7 @@ function connect() {
     $('#conn-dot').classList.remove('off');
     $('#conn-label').textContent = '已连接';
     if (current && !current.readOnly) sendWS({ t: 'attach', id: current.id });
+    if (S && S.liveOlder) S.liveOlder.busy = false;
     refreshSessions();
   };
   ws.onmessage = e => {
@@ -153,6 +155,10 @@ function sendWS(obj) {
 function handleWS(m) {
   switch (m.t) {
     case 'hello':
+      // a restarted server may speak a newer protocol than this long-lived tab
+      // (e.g. tail-only attach) — reload to pick up the matching frontend
+      if (serverBuild && m.build && m.build !== serverBuild) { location.reload(); return; }
+      serverBuild = m.build;
       sessionsData.active = m.active || [];
       renderHome();
       break;
@@ -186,7 +192,14 @@ function handleWS(m) {
       current.info = m.session;
       if (!current.spawnMode) current.spawnMode = m.session.mode;
       updateChatHeader();
-      replayAttached(m.events);
+      replayAttached(m.events, m.olderCount, m.firstSeq);
+      break;
+    case 'older':
+      if (current && current.id === m.id && S && S.liveOlder) {
+        S.liveOlder.busy = false;
+        S.liveOlder.count = m.remaining;
+        if (m.events.length) { S.liveOlder.cursor = m.events[0].seq; renderOlderChunk(m.events); }
+      }
       break;
     case 'detached':
       if (current && current.id === m.id) switchToReadOnly(m.id);
@@ -385,7 +398,7 @@ function resetChat() {
     blockNodes: new Map(), dirty: new Set(), raf: 0,
     nearBottom: true, typing: null, titleSet: false, pendingUsers: [],
     tasks: new Map(), taskSeq: 0, tasksOpen: true, tasksDismissed: false, rowByUuid: new Map(),
-    pendingOlder: [], resultRows: [], justReset: true,
+    pendingOlder: [], resultRows: [], justReset: true, liveOlder: null,
   };
   renderTaskPanel();
   $('#jump-bottom').classList.remove('show');
@@ -539,21 +552,43 @@ function renderInitialEvents(events) {
   for (const ev of tail) renderEvent(ev);
 }
 function prependOlder() {
-  if (!S || !S.pendingOlder || !S.pendingOlder.length) return;
-  const chunk = S.pendingOlder.splice(-OLDER_CHUNK);
+  if (!S) return;
+  if (S.pendingOlder.length) { renderOlderChunk(S.pendingOlder.splice(-OLDER_CHUNK)); return; }
+  if (S.liveOlder && S.liveOlder.count > 0 && !S.liveOlder.busy && current && !current.readOnly) {
+    S.liveOlder.busy = true;
+    sendWS({ t: 'older', id: current.id, beforeSeq: S.liveOlder.cursor, count: OLDER_CHUNK });
+  }
+}
+function renderOlderChunk(chunk) {
   const box = $('#messages');
   const container = $('#msg-container');
   const prevH = box.scrollHeight, prevTop = box.scrollTop;
-  // render into a detached holder (temporarily holding the id) so rows don't
-  // flash at the bottom, then move them to the top and preserve the viewport
+  // Render into a holder that temporarily takes over the id. It must stay
+  // ATTACHED: $() is document.querySelector and cannot see detached nodes —
+  // a detached holder made every msgRow append throw on null, and the id was
+  // never restored, killing all later rendering and the nav buttons.
   const holder = document.createElement('div');
   container.removeAttribute('id');
   holder.id = 'msg-container';
-  for (const ev of chunk) renderEvent(ev);
-  holder.removeAttribute('id');
-  container.id = 'msg-container';
-  const first = container.firstChild;
-  while (holder.firstChild) container.insertBefore(holder.firstChild, first);
+  container.appendChild(holder);
+  let newNodes;
+  try {
+    for (const ev of chunk) renderEvent(ev);
+    newNodes = Array.from(holder.children);
+  } finally {
+    holder.removeAttribute('id');
+    container.id = 'msg-container';
+    const first = container.firstChild;
+    while (holder.firstChild) container.insertBefore(holder.firstChild, first);
+    holder.remove();
+  }
+  // Render markdown eagerly before measuring: lazy placeholders would expand
+  // AFTER the scroll compensation, destroying the scroll anchor and snapping
+  // the view to the top of the freshly prepended block.
+  for (const n of newNodes || []) {
+    if (n.matches('[data-lazy]')) renderLazyMd(n);
+    n.querySelectorAll('[data-lazy]').forEach(renderLazyMd);
+  }
   // result rows whose turn anchor was still unrendered landed at the end; fix
   for (const rr of S.resultRows) {
     const anchor = rr.afterUuid && S.rowByUuid.get(rr.afterUuid);
@@ -561,9 +596,10 @@ function prependOlder() {
   }
   box.scrollTop = prevTop + (box.scrollHeight - prevH);
 }
-function replayAttached(events) {
+function replayAttached(events, olderCount, firstSeq) {
   if (!S) return;
   renderInitialEvents(events);
+  if (S.justReset || !S.liveOlder) S.liveOlder = olderCount ? { count: olderCount, cursor: firstSeq, busy: false } : null;
   hideLoading();
   afterRender(S.justReset); // force bottom on first open; reconnects respect position
   S.justReset = false;
@@ -1094,12 +1130,23 @@ $('#nav-prev').onclick = () => jumpToUser(-1);
 $('#nav-next').onclick = () => jumpToUser(1);
 
 // ---------------- scroll tracking ----------------
+let olderLoadTimer = 0;
+function maybeLoadOlder() {
+  if (!S) return;
+  const box = $('#messages');
+  if (box.scrollTop < 300 && (S.pendingOlder.length || (S.liveOlder && S.liveOlder.count > 0))) prependOlder();
+}
 $('#messages').addEventListener('scroll', () => {
   if (!S) return;
   const box = $('#messages');
   S.nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
   $('#jump-bottom').classList.toggle('show', !S.nearBottom);
-  if (box.scrollTop < 300 && S.pendingOlder.length) prependOlder();
+  // Load only once scrolling settles: compensating scrollTop mid-fling fights
+  // the momentum animation, which then snaps the view to the very top.
+  // Debounce only — scrollend also fires between programmatic scroll frames,
+  // which would re-trigger loads while an animation is still running.
+  clearTimeout(olderLoadTimer);
+  olderLoadTimer = setTimeout(maybeLoadOlder, 150);
   scheduleUserNav();
 });
 $('#jump-bottom').onclick = () => { S.nearBottom = true; scrollBottom(true); $('#jump-bottom').classList.remove('show'); };

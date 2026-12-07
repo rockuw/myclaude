@@ -9,6 +9,7 @@ const { Manager, listSettings } = require('./manager');
 const history = require('./history');
 
 const PORT = process.env.PORT || 7801;
+const BUILD = String(Date.now()); // lets long-lived tabs detect a server/code restart
 const app = express();
 const server = http.createServer(app);
 const manager = new Manager();
@@ -76,7 +77,7 @@ app.get('/api/dirs', (req, res) => {
 const wss = new WebSocketServer({ server, path: '/ws' });
 wss.on('connection', ws => {
   manager.addClient(ws);
-  ws.send(JSON.stringify({ t: 'hello', active: manager.activeInfos() }));
+  ws.send(JSON.stringify({ t: 'hello', active: manager.activeInfos(), build: BUILD }));
   ws.on('message', raw => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
@@ -97,6 +98,11 @@ wss.on('connection', ws => {
         case 'attach': {
           const s = manager.attach(ws, msg.id);
           if (!s) ws.send(JSON.stringify({ t: 'detached', id: msg.id }));
+          break;
+        }
+        case 'older': {
+          const r = manager.older(msg.id, msg.beforeSeq, msg.count);
+          ws.send(JSON.stringify({ t: 'older', id: msg.id, ...r }));
           break;
         }
         case 'detach':

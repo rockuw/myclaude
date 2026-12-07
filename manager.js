@@ -12,6 +12,7 @@ const SETTINGS_DIR = path.join(os.homedir(), '.claude');
 const DATA_DIR = process.env.MYCLAUDE_DATA_DIR || path.join(__dirname, 'data');
 const META_FILE = path.join(DATA_DIR, 'sessions.json');
 const RESTART_FILE = path.join(DATA_DIR, 'restart.json');
+const ATTACH_TAIL = 120; // attach sends only the recent tail; older pages in on scroll-up
 
 function listSettings() {
   const out = [];
@@ -377,8 +378,22 @@ class Manager {
     const s = this.sessions.get(id);
     if (!s) return null;
     s.subscribers.add(ws);
-    ws.send(JSON.stringify({ t: 'attached', session: this.info(s), events: s.events }));
+    const tail = s.events.slice(-ATTACH_TAIL);
+    ws.send(JSON.stringify({
+      t: 'attached', session: this.info(s), events: tail,
+      olderCount: s.events.length - tail.length, firstSeq: tail.length ? tail[0].seq : null,
+    }));
     return s;
+  }
+
+  // Page older buffered events for scroll-up loading (seq cursor, exclusive).
+  older(id, beforeSeq, count) {
+    const s = this.sessions.get(id);
+    if (!s) return { events: [], remaining: 0, firstSeq: null };
+    let idx = s.events.findIndex(e => e.seq >= beforeSeq);
+    if (idx < 0) idx = s.events.length;
+    const start = Math.max(0, idx - Math.min(count || 80, 200));
+    return { events: s.events.slice(start, idx), remaining: start, firstSeq: idx > start ? s.events[start].seq : null };
   }
 
   detach(ws, id) {
