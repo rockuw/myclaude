@@ -137,7 +137,19 @@ class Manager {
       title: title || '', resumed, createdAt: Date.now(), updatedAt: Date.now(), events: [],
       subscribers: new Set(), pending: new Map(), stderrTail: '',
       codexThreadId: threadId || (this.meta[id] && this.meta[id].codexThreadId) || null,
+      seq: 0, turnSeq: 0,
     };
+    // Seed the buffer with the rollout history: codex exec never echoes user
+    // messages and the buffer only sees events from now on, so without seeding
+    // a reopened session would show no user messages and lose prior turns.
+    if (s.codexThreadId) {
+      const hist = history.getMessages(s.codexThreadId);
+      if (hist && hist.engine === 'codex') {
+        for (const ev of hist.events) s.events.push({ ...ev, seq: ++s.seq });
+        s.turnSeq = hist.events.filter(e => e.k === 'result').length;
+        if (!s.title && hist.title) s.title = hist.title;
+      }
+    }
     this.sessions.set(id, s);
     this.meta[id] = { settings: profile.file, mode: s.permissionMode, cwd, pid: null, title: s.title, engine: 'codex', codexThreadId: s.codexThreadId, updatedAt: Date.now() };
     this._saveMeta();
@@ -162,9 +174,6 @@ class Manager {
         mode: mode || meta.mode || 'acceptEdits', resumed: true,
         title: hist.title || meta.title, threadId: meta.codexThreadId || id,
       });
-      // keep live result uuids (cxres_<turnSeq>) from colliding with the
-      // history rows already rendered for earlier turns
-      s.turnSeq = hist.events.filter(e => e.k === 'result').length;
       return s;
     }
     // Safety: a transcript written seconds ago is likely live in another
@@ -412,6 +421,9 @@ class Manager {
     s.updatedAt = Date.now();
     if (s.engine === 'codex') {
       if (s.proc) throw new Error('codex 当前回合未完成，请稍候');
+      // codex exec never echoes user messages — record it in the buffer so
+      // reopen/replay shows the conversation's user side too
+      this.emit(s, { k: 'user', uuid: 'cxu_' + s.id + '_' + Date.now(), content: text, ts: new Date().toISOString() });
       const proc = codex.spawnTurn(s, text);
       let buf = '';
       proc.stdout.on('data', d => {

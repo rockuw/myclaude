@@ -1093,8 +1093,9 @@ function doSend() {
   const { row, content: node } = msgRow('user', new Date().toISOString());
   node.textContent = text;
   addUserEdit(row, text);
-  // codex exec never echoes user messages; claude does (replay-user-messages)
-  if (!current.info || current.info.engine !== 'codex') S.pendingUsers.push({ text, node: row });
+  // echo adopts the optimistic row: claude replays user messages, codex gets
+  // a server-side user event — both match by text
+  S.pendingUsers.push({ text, node: row });
   setChatTitleFromText(text);
   if (current.info) current.info.status = 'running';
   updateChatHeader();
