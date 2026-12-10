@@ -22,6 +22,22 @@ function isUserTextEvent(ev) {
   return Array.isArray(c) && c.some(b => b.type === 'text' && b.text && b.text.trim());
 }
 
+// Tool cards render collapsed; full outputs are 80%+ of the attach payload.
+// Send a capped preview and fetch the rest only when a card is expanded.
+const TOOL_OUTPUT_CAP = 1200;
+function slimEvent(ev) {
+  if (ev.k !== 'user' || !Array.isArray(ev.content)) return ev;
+  let changed = false;
+  const content = ev.content.map(b => {
+    if (b.type === 'tool_result' && typeof b.content === 'string' && b.content.length > TOOL_OUTPUT_CAP) {
+      changed = true;
+      return { ...b, content: b.content.slice(0, TOOL_OUTPUT_CAP), fullLen: b.content.length };
+    }
+    return b;
+  });
+  return changed ? { ...ev, content } : ev;
+}
+
 function listSettings() {
   const out = [];
   let files = [];
@@ -411,10 +427,19 @@ class Manager {
     start = Math.max(start, evs.length - ATTACH_MAX, 0);
     const tail = evs.slice(start);
     ws.send(JSON.stringify({
-      t: 'attached', session: this.info(s), events: tail,
+      t: 'attached', session: this.info(s), events: tail.map(slimEvent),
       olderCount: evs.length - tail.length, firstSeq: tail.length ? tail[0].seq : null,
     }));
     return s;
+  }
+
+  toolOutput(id, uuid, toolId) {
+    const s = this.sessions.get(id);
+    if (!s) return null;
+    const ev = s.events.find(e => e.uuid === uuid);
+    if (!ev || !Array.isArray(ev.content)) return null;
+    const b = ev.content.find(x => x.type === 'tool_result' && x.tool_use_id === toolId);
+    return b && typeof b.content === 'string' ? b.content : null;
   }
 
   // Page older buffered events for scroll-up loading (seq cursor, exclusive).
@@ -424,7 +449,7 @@ class Manager {
     let idx = s.events.findIndex(e => e.seq >= beforeSeq);
     if (idx < 0) idx = s.events.length;
     const start = Math.max(0, idx - Math.min(count || 80, 200));
-    return { events: s.events.slice(start, idx), remaining: start, firstSeq: idx > start ? s.events[start].seq : null };
+    return { events: s.events.slice(start, idx).map(slimEvent), remaining: start, firstSeq: idx > start ? s.events[start].seq : null };
   }
 
   detach(ws, id) {

@@ -210,6 +210,16 @@ function handleWS(m) {
         if (m.events.length) { S.liveOlder.cursor = m.events[0].seq; renderOlderChunk(m.events); }
       }
       break;
+    case 'toolout': {
+      const card = S && S.tools.get(m.toolId);
+      if (card && card._result && typeof m.content === 'string') {
+        card._result.text = m.content;
+        card._result.fullLen = 0;
+        const pres = card._refs.body.querySelectorAll('pre');
+        if (pres.length) pres[pres.length - 1].textContent = m.content;
+      }
+      break;
+    }
     case 'detached':
       if (current && current.id === m.id) switchToReadOnly(m.id);
       break;
@@ -695,7 +705,7 @@ function renderUser(ev) {
   if (Array.isArray(content)) {
     const texts = [];
     for (const b of content) {
-      if (b.type === 'tool_result') attachToolResult(b);
+      if (b.type === 'tool_result') attachToolResult(b, ev.uuid);
       else if (b.type === 'text' && b.text) texts.push(b.text);
     }
     content = texts.join('\n');
@@ -964,7 +974,14 @@ function buildToolCard(b) {
   head.append(icon, name, summary, status, chev);
   const body = el('div', 'toolcard-body');
   card.append(head, body);
-  head.onclick = () => card.classList.toggle('open');
+  head.onclick = () => {
+    card.classList.toggle('open');
+    const r = card._result;
+    if (card.classList.contains('open') && r && r.fullLen && !r.fetched && current && !current.readOnly) {
+      r.fetched = true;
+      sendWS({ t: 'toolout', id: current.id, uuid: card._resultUuid, toolId: card._toolId });
+    }
+  };
   card._refs = { summary, status, body, icon };
   if (b.id) S.tools.set(b.id, card);
   return card;
@@ -995,18 +1012,22 @@ function updateToolCard(card, b) {
 }
 function appendResultToBody(body, result) {
   body.appendChild(el('div', 'toolcard-label', result.isError ? '输出（错误）' : '输出'));
-  const pre = el('pre', '', esc(result.text || '(空)'));
+  let text = result.text || '(空)';
+  if (result.fullLen) text += '\n… [输出已截断，共 ' + Math.ceil(result.fullLen / 1024) + ' KB，展开时自动加载完整内容]';
+  const pre = el('pre', '', esc(text));
   body.appendChild(pre);
 }
-function attachToolResult(b) {
+function attachToolResult(b, evUuid) {
   const card = S.tools.get(b.tool_use_id);
   if (!card) return;
   let text = b.content;
   if (Array.isArray(text)) text = text.map(x => x.type === 'text' ? x.text : '[' + x.type + ']').join('\n');
   if (text == null) text = '';
-  const result = { text: String(text), isError: !!b.is_error };
+  const result = { text: String(text), isError: !!b.is_error, fullLen: b.fullLen || 0 };
   if (card._toolName === 'TaskCreate' && !result.isError) assignTaskIdFromResult(result.text);
   card._result = result;
+  card._resultUuid = evUuid;
+  card._toolId = b.tool_use_id;
   card.classList.remove('is-running');
   card.classList.add('is-done');
   if (result.isError) card.classList.add('is-error');

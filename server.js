@@ -74,7 +74,7 @@ app.get('/api/dirs', (req, res) => {
   res.json([...dirs].sort());
 });
 
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: { threshold: 1024 } });
 wss.on('connection', ws => {
   manager.addClient(ws);
   ws.send(JSON.stringify({ t: 'hello', active: manager.activeInfos(), build: BUILD }));
@@ -103,6 +103,11 @@ wss.on('connection', ws => {
         case 'older': {
           const r = manager.older(msg.id, msg.beforeSeq, msg.count);
           ws.send(JSON.stringify({ t: 'older', id: msg.id, ...r }));
+          break;
+        }
+        case 'toolout': {
+          const content = manager.toolOutput(msg.id, msg.uuid, msg.toolId);
+          ws.send(JSON.stringify({ t: 'toolout', id: msg.id, uuid: msg.uuid, toolId: msg.toolId, content }));
           break;
         }
         case 'detach':
