@@ -283,6 +283,15 @@ function groupOf(ms) {
 function statusDot(status) { return el('span', 'dot dot-' + (status || 'exited')); }
 // Same three icons as the tab title, so list and tab speak one language.
 function statusTag(status) { return status === 'running' ? '⏳' : status === 'waiting_permission' ? '🔔' : '🟢'; }
+// short session id chip; click copies the full id. codex sessions are shown
+// by their stable thread id (the rollout identity), not the myclaude uuid.
+function idChip(id) {
+  const c = el('span', 'chip chip-plain chip-id', esc(String(id || '').slice(0, 8)));
+  c.title = '点击复制完整 ID：' + id;
+  c.onclick = e => { e.stopPropagation(); copyText(id, c); };
+  return c;
+}
+function sessionDisplayId(s) { return (s.engine === 'codex' && s.codexThreadId) ? s.codexThreadId : s.id; }
 function activeCard(s) {
   const card = el('div', 'session-card');
   const top = el('div', 'sc-top');
@@ -295,6 +304,7 @@ function activeCard(s) {
   const model = s.model || engineModel(s);
   if (model) meta.appendChild(el('span', 'chip chip-cyan', esc(model)));
   meta.appendChild(el('span', 'chip chip-plain', esc(shortPath(s.cwd))));
+  meta.appendChild(idChip(sessionDisplayId(s)));
   meta.appendChild(el('span', 'chip', esc(STATUS_LABEL[s.status] || s.status)));
   card.appendChild(meta);
   const actions = el('div', 'sc-actions');
@@ -315,6 +325,7 @@ function historyCard(h) {
   if (ec) meta.appendChild(ec);
   if (h.model) meta.appendChild(el('span', 'chip chip-cyan', esc(h.model)));
   meta.appendChild(el('span', 'chip chip-plain', esc(shortPath(h.cwd))));
+  meta.appendChild(idChip(h.id));
   meta.appendChild(el('span', 'chip', esc(fmtRel(h.mtime))));
   if (h.size > 1024 * 1024) meta.appendChild(el('span', 'chip', (h.size / 1048576).toFixed(1) + ' MB'));
   card.appendChild(meta);
@@ -495,6 +506,7 @@ function updateChatHeader() {
   }
   const cwd = info.cwd || meta.cwd;
   if (cwd) badges.appendChild(el('span', 'chip chip-plain', esc(shortPath(cwd))));
+  badges.appendChild(idChip((info.engine === 'codex' && info.codexThreadId) ? info.codexThreadId : current.id));
   $('#btn-stop').style.display = (!current.readOnly && (status === 'running' || status === 'waiting_permission')) ? '' : 'none';
   const ended = status === 'exited' || status === 'error';
   $('#btn-exit').textContent = (current.readOnly || ended) ? '▶ Resume' : '退出会话';

@@ -155,6 +155,8 @@ body.chatting #btn-new-header { display: none; }
 .chip-lavender { background: var(--lavender); }
 .chip-orange { background: var(--orange); }
 .chip-plain { background: var(--paper); }
+.chip-id { font-family: var(--font-mono); font-size: 10px; cursor: pointer; }
+.chip-id:hover { background: var(--yellow); }
 button.chip-mode { cursor: pointer; font-family: var(--font-mono); }
 button.chip-mode:hover:not(:disabled) { background: var(--lavender); transform: translate(-1px, -1px); box-shadow: 2px 2px 0 var(--ink); }
 button.chip-mode:disabled { cursor: default; opacity: .8; }
