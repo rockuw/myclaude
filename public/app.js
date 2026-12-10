@@ -550,15 +550,28 @@ function setChatTitleFromText(text) {
 
 // Open renders only the recent tail; older events load in chunks on scroll-up,
 // so opening a long session is instant instead of a multi-second full render.
-const TAIL_EVENTS = 120, OLDER_CHUNK = 80;
+const TAIL_EVENTS = 120, OLDER_CHUNK = 80, TAIL_MAX = 600;
+function isUserTextEv(ev) {
+  if (ev.k !== 'user') return false;
+  const c = ev.content;
+  if (typeof c === 'string') return !!c.trim() && !/^<(command-|local-command)/.test(c.trim());
+  return Array.isArray(c) && c.some(b => b.type === 'text' && b.text && b.text.trim());
+}
 function renderInitialEvents(events) {
   const fresh = events.filter(e =>
     (e.seq == null || !S.seenSeq.has(e.seq)) && !(e.uuid && S.uuids.has(e.uuid)));
   if (!fresh.length) return;
-  const older = fresh.length > TAIL_EVENTS ? fresh.slice(0, -TAIL_EVENTS) : [];
+  // reach back to the last 3 user messages so the nav has anchors even when
+  // the latest turn is very long (capped to keep the initial render small)
+  let cut = Math.max(0, fresh.length - TAIL_EVENTS);
+  let need = 3;
+  for (let i = fresh.length - 1; i >= 0 && need > 0; i--) {
+    if (isUserTextEv(fresh[i])) { need--; if (!need) { cut = Math.min(cut, i); break; } }
+  }
+  cut = Math.max(cut, fresh.length - TAIL_MAX, 0);
+  const older = fresh.slice(0, cut);
   S.pendingOlder = (S.pendingOlder || []).concat(older);
-  const tail = older.length ? fresh.slice(-TAIL_EVENTS) : fresh;
-  for (const ev of tail) renderEvent(ev);
+  for (const ev of fresh.slice(cut)) renderEvent(ev);
 }
 function prependOlder() {
   if (!S) return;

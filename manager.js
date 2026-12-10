@@ -13,6 +13,14 @@ const DATA_DIR = process.env.MYCLAUDE_DATA_DIR || path.join(__dirname, 'data');
 const META_FILE = path.join(DATA_DIR, 'sessions.json');
 const RESTART_FILE = path.join(DATA_DIR, 'restart.json');
 const ATTACH_TAIL = 120; // attach sends only the recent tail; older pages in on scroll-up
+const ATTACH_MAX = 600; // hard cap when extending the tail to reach user messages
+
+function isUserTextEvent(ev) {
+  if (ev.k !== 'user') return false;
+  const c = ev.content;
+  if (typeof c === 'string') return !!c.trim() && !/^<(command-|local-command)/.test(c.trim());
+  return Array.isArray(c) && c.some(b => b.type === 'text' && b.text && b.text.trim());
+}
 
 function listSettings() {
   const out = [];
@@ -166,7 +174,12 @@ class Manager {
     if (!hist && this.meta[id] && this.meta[id].codexThreadId) hist = history.getMessages(this.meta[id].codexThreadId);
     if (!hist) throw new Error('找不到该历史会话: ' + id);
     if (hist.engine === 'codex') {
-      const meta = this.meta[id] || {};
+      let meta = this.meta[id] || {};
+      // resuming by thread id: the original record (mode/settings/cwd) is
+      // keyed by the myclaude uuid from UI creation — without it the mode
+      // silently degraded to the acceptEdits default
+      const orig = Object.entries(this.meta).find(([k, m]) => k !== id && m.codexThreadId === id);
+      if (orig) meta = orig[1];
       const inferred = codex.listProfiles().find(p => p.model && hist.model && p.model === hist.model);
       const s = this._createCodex({
         id, settings: settings || meta.settings || (inferred && inferred.file) || 'default',
@@ -387,10 +400,19 @@ class Manager {
     const s = this.sessions.get(id);
     if (!s) return null;
     s.subscribers.add(ws);
-    const tail = s.events.slice(-ATTACH_TAIL);
+    // extend the window to the last 3 user messages: a very long latest turn
+    // would otherwise leave the tail with no user rows and hide the nav
+    const evs = s.events;
+    let start = Math.max(0, evs.length - ATTACH_TAIL);
+    let need = 3;
+    for (let i = evs.length - 1; i >= 0 && need > 0; i--) {
+      if (isUserTextEvent(evs[i])) { need--; if (!need) { start = Math.min(start, i); break; } }
+    }
+    start = Math.max(start, evs.length - ATTACH_MAX, 0);
+    const tail = evs.slice(start);
     ws.send(JSON.stringify({
       t: 'attached', session: this.info(s), events: tail,
-      olderCount: s.events.length - tail.length, firstSeq: tail.length ? tail[0].seq : null,
+      olderCount: evs.length - tail.length, firstSeq: tail.length ? tail[0].seq : null,
     }));
     return s;
   }
